@@ -5,6 +5,7 @@ import { removeCloudFile } from './fileUsecase';
 import { isFileId } from '../services/ids';
 import { personalScope, garageScope, garageIdOf, toWire, WIRE_PERSONAL } from '../services/scope';
 import { roleIn, readableGarageIds, Role } from './garageUsecase';
+import { lockedGarages } from './billingUsecase';
 import logger from '../../utils/logger';
 
 const log = logger.child('MyGarageSync');
@@ -82,16 +83,19 @@ export const pushChanges = async ({ userId, scope, changes }: { userId: string; 
   return { accepted, skipped: changes.length - accepted.length };
 };
 
-/** Writes to many scopes at once. Rejected changes are never stored: viewers and outsiders cannot write, and only the owner can touch a garage's own `garages` row. */
+/** Writes to many scopes at once. Rejected changes are never stored: viewers, outsiders and anyone in a locked garage cannot write, and only the owner can touch a garage's own `garages` row. */
 export const pushScoped = async ({ userId, changes }: { userId: string; changes: (Change & { scope: string })[] }): Promise<{ accepted: Change[]; skipped: number; rejected: Rejected[] }> => {
   const roles = new Map<string, Role | null>();
-  for (const garageId of new Set(changes.map((c) => c.scope).filter((s) => s !== WIRE_PERSONAL))) roles.set(garageId, await roleIn(userId, garageId));
+  const garageIds = [...new Set(changes.map((c) => c.scope).filter((s) => s !== WIRE_PERSONAL))];
+  for (const garageId of garageIds) roles.set(garageId, await roleIn(userId, garageId));
+  // ponytail: checked once per push, not again under the scope lock; a Plus that ends mid-push takes effect on the next one.
+  const locked = await lockedGarages(garageIds);
   const groups = new Map<string, Change[]>();
   const rejected: Rejected[] = [];
   let allowed = 0;
   for (const { scope, ...change } of changes) {
     const role = scope === WIRE_PERSONAL ? 'owner' : roles.get(scope);
-    const ok = scope === WIRE_PERSONAL || mayWrite(role ?? null, scope, change);
+    const ok = scope === WIRE_PERSONAL || (mayWrite(role ?? null, scope, change) && !locked.has(scope));
     if (!ok) {
       rejected.push({ scope, tbl: change.tbl, id: change.id });
       continue;

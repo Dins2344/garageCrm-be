@@ -3,6 +3,8 @@ import { mgDb } from '../config/db';
 import { cloudFiles, sharedGarages, syncRecords } from '../config/schema';
 import { garageIdOf } from '../services/scope';
 import * as r2 from '../services/r2';
+import { lockedGarages } from './billingUsecase';
+import { GARAGE_LOCKED } from '../models/Subscription';
 import { HttpError } from '../../utils/httpError';
 import logger from '../../utils/logger';
 
@@ -67,6 +69,8 @@ const sweepDeletedFiles = async (db: Pick<typeof mgDb, 'select' | 'delete'>, use
 
 export const requestUpload = async ({ userId, scope, fileId, size }: { userId: string; scope: string; fileId: string; size: number }): Promise<{ url: string; expiresAt: string }> => {
   if (size > MAX_FILE_BYTES) throw new HttpError(TOO_LARGE, 413);
+  const garageId = garageIdOf(scope);
+  if (garageId && (await lockedGarages([garageId])).has(garageId)) throw new HttpError(GARAGE_LOCKED, 402);
   await sweepDeletedFiles(mgDb, userId, scope);
   const owner = await ownerOf(scope, userId);
   // Serialise per user so two requests cannot both pass the quota check.

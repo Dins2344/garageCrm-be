@@ -6,7 +6,7 @@ import { newDataKey, unwrapKey, wrapKey } from '../services/crypto';
 import { deleteObject, objectKey } from '../services/r2';
 import { garageScope, personalScope } from '../services/scope';
 import { removeCloudFile } from './fileUsecase';
-import { requirePlus } from './billingUsecase';
+import { lockedGarages, requirePlus } from './billingUsecase';
 import { NO_ACCESS, NOT_A_MEMBER, OWNER_FIXED, OWNER_ONLY, TAKEN } from '../models/Garage';
 import { HttpError } from '../../utils/httpError';
 import logger from '../../utils/logger';
@@ -55,13 +55,14 @@ export const shareGarage = async ({ userId, garageId }: { userId: string; garage
   });
 };
 
-export const listGarages = async ({ userId }: { userId: string }): Promise<{ garageId: string; role: Role; ownerName: string }[]> => {
+export const listGarages = async ({ userId }: { userId: string }): Promise<{ garageId: string; role: Role; ownerName: string; locked: boolean }[]> => {
   const rows = await mgDb.select({ garageId: garageMembers.garageId, role: garageMembers.role, name: users.name, email: users.email })
     .from(garageMembers)
     .innerJoin(sharedGarages, eq(sharedGarages.id, garageMembers.garageId))
     .innerJoin(users, eq(users.id, sharedGarages.ownerId))
     .where(eq(garageMembers.userId, userId));
-  return rows.map((r) => ({ garageId: r.garageId, role: r.role, ownerName: r.name ?? r.email }));
+  const locked = await lockedGarages(rows.map((r) => r.garageId));
+  return rows.map((r) => ({ garageId: r.garageId, role: r.role, ownerName: r.name ?? r.email, locked: locked.has(r.garageId) }));
 };
 
 export const garageKey = async ({ userId, garageId }: { userId: string; garageId: string }): Promise<string> => {

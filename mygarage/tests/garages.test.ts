@@ -81,8 +81,8 @@ describe('MyGarage shared garages', () => {
   it('GET /v2/garages lists owned and joined garages with role and owner name', async () => {
     const { a, b } = await setup();
     const own = (await api('get', '', a.accessToken)).body.data.garages;
-    expect(own).toEqual([{ garageId: G, role: 'owner', ownerName: 'Dinson' }]);
-    expect((await api('get', '', b.accessToken)).body.data.garages).toEqual([{ garageId: G, role: 'editor', ownerName: 'Dinson' }]);
+    expect(own).toEqual([{ garageId: G, role: 'owner', ownerName: 'Dinson', locked: false }]);
+    expect((await api('get', '', b.accessToken)).body.data.garages).toEqual([{ garageId: G, role: 'editor', ownerName: 'Dinson', locked: false }]);
     await testDb.update(users).set({ name: null }).where(eq(users.id, a.user.id));
     expect((await api('get', '', b.accessToken)).body.data.garages[0].ownerName).toBe('a@example.com');
   });

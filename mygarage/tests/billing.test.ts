@@ -4,7 +4,8 @@ import { eq } from 'drizzle-orm';
 import app from '../../app';
 import { authHeader } from '../../tests/helpers/factories';
 import { testDb, useMyGarageDb, TEST_ENV } from './harness';
-import { subscriptions } from '../config/schema';
+import { subscriptions, syncRecords } from '../config/schema';
+import { GARAGE_LOCKED } from '../models/Subscription';
 import { loadPlaySettings, setMyGarageEnv } from '../config/env';
 import { grantsPlus } from '../usecases/billingUsecase';
 import * as play from '../services/play';
@@ -251,24 +252,72 @@ describe('sharing needs Plus', () => {
     expect(await entitlement(b.accessToken)).toMatchObject({ plus: false, adFree: true, freeUntil: null });
   });
 
-  it('after the owner lapses: the garage keeps syncing, but no new invites or joins', async () => {
+  const push = (token: string, tbl = 'vehicles') =>
+    request(app).post(`${BASE}/sync/push`).set(authHeader(token))
+      .send({ changes: [{ scope: G, tbl, id: tbl === 'garages' ? G : 'v1', updatedAt: Date.now(), deletedAt: null, payload: 'QUJD' }] });
+  const garages = async (token: string) => (await request(app).get(`${BASE}/garages`).set(authHeader(token))).body.data.garages;
+  const join = async (b: { accessToken: string }) => {
+    const [{ id }] = (await request(app).get(`${BASE}/invites`).set(authHeader(b.accessToken))).body.data.invites;
+    return request(app).post(`${BASE}/invites/${id}/accept`).set(authHeader(b.accessToken));
+  };
+
+  it('after the owner lapses: the garage is view only for everyone, and no new invites or joins', async () => {
+    const a = await sign('a');
+    const b = await sign('b');
+    const c = await sign('c');
+    await buy(a);
+    await share(a.accessToken);
+    await invite(a.accessToken, 'b@example.com');
+    expect((await join(b)).status).toBe(200);
+    await invite(a.accessToken, 'c@example.com');
+    await lapse();
+    expect((await share(a.accessToken)).status).toBe(200); // asking again for its key still works
+    for (const [who, tbl] of [[a, 'garages'], [b, 'vehicles']] as const) {
+      const res = await push(who.accessToken, tbl);
+      expect(res.status).toBe(200);
+      expect(res.body.data.accepted).toBe(0);
+      expect(res.body.data.rejected).toHaveLength(1);
+      expect((await garages(who.accessToken))[0].locked).toBe(true);
+    }
+    expect(await testDb.select().from(syncRecords)).toEqual([]);
+    const upload = await request(app).post(`${BASE}/files/${G}/0190a1b2-c3d4-7e5f-8a6b-123456789001/upload-url`)
+      .set(authHeader(b.accessToken)).send({ size: 10 });
+    expect(upload.status).toBe(402);
+    expect(upload.body.message).toBe(GARAGE_LOCKED);
+    expect((await invite(a.accessToken, 'd@example.com')).status).toBe(402);
+    const late = await join(c);
+    expect(late.status).toBe(402);
+    expect(late.body.message).toMatch(/owner/);
+  });
+
+  it('renewing unlocks the garage', async () => {
+    const a = await sign('a');
+    await buy(a);
+    await share(a.accessToken);
+    await lapse();
+    expect((await garages(a.accessToken))[0].locked).toBe(true);
+    await buy(a, 'tok-2');
+    expect((await garages(a.accessToken))[0].locked).toBe(false);
+    expect((await push(a.accessToken, 'garages')).body.data.accepted).toBe(1);
+  });
+
+  it('the owner can still delete a locked garage, and a member can leave', async () => {
     const a = await sign('a');
     const b = await sign('b');
     await buy(a);
     await share(a.accessToken);
     await invite(a.accessToken, 'b@example.com');
+    await join(b);
     await lapse();
-    expect((await share(a.accessToken)).status).toBe(200); // asking again for its key still works
-    expect((await invite(a.accessToken, 'c@example.com')).status).toBe(402);
-    const [{ id }] = (await request(app).get(`${BASE}/invites`).set(authHeader(b.accessToken))).body.data.invites;
-    const join = await request(app).post(`${BASE}/invites/${id}/accept`).set(authHeader(b.accessToken));
-    expect(join.status).toBe(402);
-    expect(join.body.message).toMatch(/owner/);
+    expect((await request(app).delete(`${BASE}/garages/${G}/members/${b.user.id}`).set(authHeader(b.accessToken))).status).toBe(200);
+    expect((await request(app).delete(`${BASE}/garages/${G}`).set(authHeader(a.accessToken))).status).toBe(200);
   });
 
   it('is not checked while MYGARAGE_REQUIRE_PLUS is off', async () => {
     setMyGarageEnv(TEST_ENV);
     const a = await sign('a');
     expect((await share(a.accessToken)).status).toBe(200);
+    expect((await garages(a.accessToken))[0].locked).toBe(false);
+    expect((await push(a.accessToken, 'garages')).body.data.accepted).toBe(1);
   });
 });

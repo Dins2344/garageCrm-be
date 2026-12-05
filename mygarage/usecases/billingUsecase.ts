@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { mgDb } from '../config/db';
 import { getMyGarageEnv } from '../config/env';
 import { garageMembers, plusGrants, sharedGarages, users } from '../config/schema';
@@ -79,6 +79,15 @@ export const entitlementOf = async ({ userId }: { userId: string }): Promise<Ent
     adFree: plus || (await inPlusGarage(userId)),
     freeUntil: freeUntil?.toISOString() ?? null
   };
+};
+
+/** Shared garages whose owner has no Plus while sharing needs Plus: view only for everyone, so nobody writes to them. */
+export const lockedGarages = async (garageIds: string[]): Promise<Set<string>> => {
+  if (!getMyGarageEnv().requirePlus || !garageIds.length) return new Set();
+  const rows = await mgDb.select({ id: sharedGarages.id, ownerId: sharedGarages.ownerId }).from(sharedGarages).where(inArray(sharedGarages.id, garageIds));
+  const lapsed = new Map<string, boolean>();
+  for (const { ownerId } of rows) if (!lapsed.has(ownerId)) lapsed.set(ownerId, !(await isPlus(ownerId)));
+  return new Set(rows.filter((r) => lapsed.get(r.ownerId)).map((r) => r.id));
 };
 
 /** Throws 402 when sharing needs Plus and this user has none. A no-op until MYGARAGE_REQUIRE_PLUS is on. */
