@@ -9,6 +9,7 @@ export const PURCHASE_NOT_FOUND = 'We could not find this purchase. Try again in
 export const WRONG_ACCOUNT = 'This subscription belongs to another MyGarage account. Sign in with that account to use it.';
 export const PLUS_NEEDED = 'Sharing a garage needs MyGarage Plus.';
 export const OWNER_PLUS_ENDED = "The garage owner's MyGarage Plus has ended, so no one new can join for now.";
+export const GARAGE_LOCKED = "The garage owner's MyGarage Plus has ended, so this garage is view only.";
 export const REVOKED = 'REVOKED';
 
 export const verifySchema = z.object({ purchaseToken: z.string().min(1).max(1024) });
