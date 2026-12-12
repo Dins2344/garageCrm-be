@@ -14,7 +14,13 @@ export type MyGarageEnv = {
   requirePlus: boolean;
   /** The invite-a-friend program. Off until the app that offers it is on Play. */
   referrals: boolean;
+  /** Play Integrity on invite-code redeems: off, report (log only) or enforce. Needs the Play settings; without them it is off. */
+  integrity: IntegrityMode;
 };
+
+export type IntegrityMode = 'off' | 'report' | 'enforce';
+
+const integrityMode = (value: string | undefined): IntegrityMode => (value === 'report' || value === 'enforce' ? value : 'off');
 
 export type PlaySettings = { email: string; key: string; rtdnAudience: string; rtdnPushEmail: string };
 
@@ -73,6 +79,10 @@ export const loadMyGarageEnv = (source: NodeJS.ProcessEnv = process.env): MyGara
     return null;
   }
 
+  const play = loadPlaySettings(source);
+  const integrity = integrityMode(source.MYGARAGE_INTEGRITY);
+  if (integrity !== 'off' && !play) log.warn('MyGarage integrity checks are off: Play settings are missing');
+
   return {
     databaseUrl: get('MYGARAGE_DATABASE_URL'),
     jwtSecret,
@@ -84,9 +94,10 @@ export const loadMyGarageEnv = (source: NodeJS.ProcessEnv = process.env): MyGara
       secretAccessKey: get('R2_SECRET_ACCESS_KEY'),
       bucket: get('R2_BUCKET')
     },
-    play: loadPlaySettings(source),
+    play,
     requirePlus: source.MYGARAGE_REQUIRE_PLUS === 'true',
-    referrals: source.MYGARAGE_REFERRALS === 'true'
+    referrals: source.MYGARAGE_REFERRALS === 'true',
+    integrity
   };
 };
 
