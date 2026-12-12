@@ -16,7 +16,8 @@ export const TEST_ENV: MyGarageEnv = {
   r2: { accountId: 'test', accessKeyId: 'test', secretAccessKey: 'test', bucket: 'test' },
   play: { email: 'play@test.iam.gserviceaccount.com', key: 'unused', rtdnAudience: 'https://test/rtdn', rtdnPushEmail: 'push@test.iam.gserviceaccount.com' },
   requirePlus: false, // billing.test.ts turns it on
-  referrals: true
+  referrals: true,
+  integrity: 'off' // integrity.test.ts turns it on
 };
 
 /** The real in-process database, for tests that wrap it to inject failures. */

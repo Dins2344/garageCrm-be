@@ -8,6 +8,7 @@ import { hashToken } from '../services/crypto';
 import { deferSubscription, getSubscription, PACKAGE } from '../services/play';
 import { expiryOf, grantsPlus } from './billingUsecase';
 import { HttpError } from '../../utils/httpError';
+import { checkRedeemIntegrity } from './integrityUsecase';
 import logger from '../../utils/logger';
 
 const log = logger.child('MyGarageReferral');
@@ -82,7 +83,7 @@ export const status = async (userId: string): Promise<ReferralStatus> => {
 };
 
 /** Records the friend's referral. Never rewards: the app calls activate once a vehicle exists. */
-export const redeem = async ({ userId, code, source }: { userId: string; code: string; source: 'play' | 'typed' }): Promise<{ result: RedeemResult }> => {
+export const redeem = async ({ userId, code, source, integrityToken }: { userId: string; code: string; source: 'play' | 'typed'; integrityToken?: string }): Promise<{ result: RedeemResult }> => {
   if (!getMyGarageEnv().referrals) throw new HttpError(REFERRALS_OFF, 404);
   const wanted = code.trim().toUpperCase();
   if (!REFERRAL_CODE_RE.test(wanted)) return { result: 'invalid' };
@@ -90,6 +91,7 @@ export const redeem = async ({ userId, code, source }: { userId: string; code: s
   if (!owner) return { result: 'invalid' };
   if (owner.userId === userId) return { result: 'own_code' };
   if (!(await canRedeem(userId))) return { result: 'not_eligible' };
+  await checkRedeemIntegrity({ userId, code, token: integrityToken }); // after the cheap answers: only a redeem that would count asks Google
   const added = await mgDb.insert(referrals).values({ referrerId: owner.userId, refereeId: userId, source, status: 'pending' })
     .onConflictDoNothing({ target: referrals.refereeId }).returning({ id: referrals.id });
   if (!added.length) return { result: 'not_eligible' }; // a second redeem won the race
