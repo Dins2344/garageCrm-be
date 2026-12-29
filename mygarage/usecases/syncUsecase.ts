@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { mgDb } from '../config/db';
 import { syncRecords } from '../models/SyncRecord';
 import { removeCloudFile } from './fileUsecase';
@@ -131,13 +131,33 @@ export const pullChanges = async ({ scope, since, limit }: { scope: string; sinc
 /**
  * Pulls from 'personal' and every garage the user is in, in seq order. Cursors for other scopes are ignored.
  * `remaining` counts the changes still to pull after this page, so the app can show how far a restore has got.
+ *
+ * `skipDeleted` is for a phone that starts with no records, which has nothing to delete: it sends {} and then echoes
+ * what each page returns. It holds the last seq of each scope when the restore began, and only deletions up to there are
+ * left out. A later one may delete a record an earlier page already sent, so it must still go out.
  */
-export const pullScoped = async ({ userId, cursors, limit }: { userId: string; cursors: Record<string, number>; limit: number }): Promise<{ changes: (Change & { scope: string; seq: number })[]; cursors: Record<string, number>; more: boolean; remaining: number }> => {
+export const pullScoped = async ({ userId, cursors, limit, skipDeleted }: { userId: string; cursors: Record<string, number>; limit: number; skipDeleted?: Record<string, number> }): Promise<{ changes: (Change & { scope: string; seq: number })[]; cursors: Record<string, number>; more: boolean; remaining: number; skipDeleted?: Record<string, number> }> => {
   const wires = [WIRE_PERSONAL, ...(await readableGarageIds(userId))];
   const out: Record<string, number> = {};
   for (const wire of wires) out[wire] = cursors[wire] ?? 0;
+  const scopeFor = (wire: string) => (wire === WIRE_PERSONAL ? personalScope(userId) : garageScope(wire));
+  let heads: Record<string, number> | undefined;
+  if (skipDeleted) {
+    // Read before the page, and per scope: the scope lock makes commit order match seq order only inside one scope.
+    const missing = wires.filter((wire) => skipDeleted[wire] === undefined);
+    const tops = missing.length
+      ? await mgDb.select({ scope: syncRecords.scope, top: sql<number>`max(${syncRecords.seq})` }).from(syncRecords)
+        .where(inArray(syncRecords.scope, missing.map(scopeFor))).groupBy(syncRecords.scope)
+      : [];
+    const topOf = new Map(tops.map((t) => [toWire(t.scope), Number(t.top)]));
+    heads = Object.fromEntries(wires.map((wire) => [wire, skipDeleted[wire] ?? topOf.get(wire) ?? 0]));
+  }
   const after = (c: Record<string, number>) =>
-    or(...wires.map((wire) => and(eq(syncRecords.scope, wire === WIRE_PERSONAL ? personalScope(userId) : garageScope(wire)), gt(syncRecords.seq, c[wire]))));
+    or(...wires.map((wire) => and(
+      eq(syncRecords.scope, scopeFor(wire)),
+      gt(syncRecords.seq, c[wire]),
+      heads ? or(isNull(syncRecords.deletedAt), gt(syncRecords.seq, heads[wire])) : undefined
+    )));
   const rows = await mgDb.select({
     scope: syncRecords.scope,
     tbl: syncRecords.tbl,
@@ -156,5 +176,7 @@ export const pullScoped = async ({ userId, cursors, limit }: { userId: string; c
   for (const c of changes) out[c.scope] = c.seq;
   const more = rows.length > limit;
   const remaining = more ? Number((await mgDb.select({ n: sql<number>`count(*)` }).from(syncRecords).where(after(out)))[0]?.n ?? 0) : 0;
-  return { changes, cursors: out, more, remaining };
+  // Done: move past the deletions left out, or the next normal pull would send them all.
+  if (heads && !more) for (const wire of wires) out[wire] = Math.max(out[wire], heads[wire]);
+  return { changes, cursors: out, more, remaining, ...(heads && { skipDeleted: heads }) };
 };

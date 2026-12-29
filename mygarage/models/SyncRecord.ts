@@ -24,7 +24,9 @@ const wireScope = z.string().refine((s) => s === 'personal' || isFileId(s));
 
 export const scopedChangeSchema = changeSchema.extend({ scope: wireScope });
 export const scopedPushSchema = z.object({ changes: z.array(scopedChangeSchema).max(MAX_PUSH) });
+const positions = z.record(wireScope, z.number().int().min(0)).refine((c) => Object.keys(c).length <= 50);
 export const pullSchema = z.object({
-  cursors: z.record(wireScope, z.number().int().min(0)).refine((c) => Object.keys(c).length <= 50),
-  limit: z.number().optional()
+  cursors: positions,
+  limit: z.number().optional(),
+  skipDeleted: positions.optional()
 });

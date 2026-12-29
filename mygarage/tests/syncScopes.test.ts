@@ -143,6 +143,39 @@ describe('MyGarage scoped sync', () => {
     expect(second.body.data.remaining).toBe(0);
   });
 
+  const pullLive = (token: string, cursors: Record<string, number>, skipDeleted: Record<string, number>, limit?: number) =>
+    request(app).post('/api/mygarage/v2/sync/pull').set(authHeader(token)).send({ cursors, skipDeleted, limit });
+
+  it('skipDeleted leaves out what was already deleted, in every scope, and moves the cursors past it', async () => {
+    const { a } = await setup();
+    await push(a.accessToken, [ch('personal', 'p1'), ch('personal', 'gone', 11, { deletedAt: 11 }), ch(G, 'v1'), ch(G, 'gone2', 11, { deletedAt: 11 })]);
+    const res = await pullLive(a.accessToken, {}, {});
+    expect(ids(res).sort()).toEqual(['p1', 'v1']);
+    expect(res.body.data).toMatchObject({ more: false, remaining: 0 });
+    // A normal pull from here must not bring the skipped rows after all.
+    expect(ids(await pull(a.accessToken, res.body.data.cursors))).toEqual([]);
+  });
+
+  it('skipDeleted still sends a deletion made between two pages', async () => {
+    const { a } = await setup();
+    await push(a.accessToken, [ch('personal', 'p1'), ch('personal', 'gone', 11, { deletedAt: 11 }), ch('personal', 'p2')]);
+    const first = await pullLive(a.accessToken, {}, {}, 1);
+    expect(ids(first)).toEqual(['p1']);
+    expect(first.body.data).toMatchObject({ more: true, remaining: 1 });
+    await push(a.accessToken, [ch('personal', 'p1', 20, { deletedAt: 20 })]);
+    const second = await pullLive(a.accessToken, first.body.data.cursors, first.body.data.skipDeleted, 5);
+    expect(second.body.data.changes.map((c: { id: string; deletedAt: number | null }) => [c.id, c.deletedAt])).toEqual([['p2', null], ['p1', 20]]);
+    expect(ids(await pull(a.accessToken, second.body.data.cursors))).toEqual([]);
+  });
+
+  it('a pull without skipDeleted still sends deletions, and no skipDeleted back', async () => {
+    const { a } = await setup();
+    await push(a.accessToken, [ch('personal', 'gone', 11, { deletedAt: 11 })]);
+    const res = await pull(a.accessToken);
+    expect(ids(res)).toEqual(['gone']);
+    expect(res.body.data).not.toHaveProperty('skipDeleted');
+  });
+
   it('personal rows of one user never reach another member', async () => {
     const { a, b } = await setup();
     await push(a.accessToken, [ch('personal', 'secret')]);
@@ -157,6 +190,7 @@ describe('MyGarage scoped sync', () => {
       const res = await pull(a.accessToken, cursors);
       expect(res.status).toBe(400);
       expect(res.body.message).toBe('Sync data was not in the expected format.');
+      expect((await pullLive(a.accessToken, {}, cursors)).status).toBe(400);
     }
   });
 

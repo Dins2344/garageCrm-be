@@ -2570,6 +2570,58 @@
  *                   properties:
  *                     minVersionCode: { type: integer, example: 9 }
  *                     blockedVersionCodes: { type: array, items: { type: integer }, example: [11] }
+ * /mygarage/v2/sync/pull:
+ *   post:
+ *     tags: [MyGarage]
+ *     summary: Pull changes from the personal scope and every garage the user is in
+ *     description: Deletions are sent like edits. A phone with no records may send skipDeleted to leave out what is already deleted.
+ *     security: [{ MyGarageBearer: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [cursors]
+ *             properties:
+ *               cursors:
+ *                 type: object
+ *                 description: Position per scope (personal or a garage id). A missing scope starts at 0. At most 50.
+ *                 additionalProperties: { type: integer, minimum: 0 }
+ *               limit: { type: integer, minimum: 1, maximum: 500, default: 500 }
+ *               skipDeleted:
+ *                 type: object
+ *                 description: Send {} on the first page, then the skipDeleted of the previous page. Only deletions up to that position are left out.
+ *                 additionalProperties: { type: integer, minimum: 0 }
+ *     responses:
+ *       200:
+ *         description: A page of changes in seq order
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     changes:
+ *                       type: array
+ *                       items:
+ *                         allOf:
+ *                           - $ref: '#/components/schemas/MyGarageChange'
+ *                           - type: object
+ *                             properties:
+ *                               scope: { type: string, example: personal }
+ *                               seq: { type: integer }
+ *                     cursors: { type: object, additionalProperties: { type: integer } }
+ *                     more: { type: boolean }
+ *                     remaining: { type: integer, description: Changes still to pull after this page }
+ *                     skipDeleted: { type: object, additionalProperties: { type: integer }, description: Only when the request had it }
+ *       400:
+ *         description: The body is not in the expected format
+ *       401:
+ *         description: Session ended
  * /mygarage/v2/billing/entitlement:
  *   get:
  *     tags: [MyGarage]
