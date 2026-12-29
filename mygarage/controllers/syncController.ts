@@ -38,5 +38,5 @@ export const pullV2 = async (req: Request, res: Response): Promise<void> => {
   if (!parsed.success) throw new HttpError(SYNC_BAD_INPUT, 400);
   const asked = Math.trunc(parsed.data.limit ?? MAX_PULL);
   const limit = Number.isFinite(asked) ? Math.min(MAX_PULL, Math.max(1, asked)) : MAX_PULL;
-  res.json({ success: true, data: await syncUsecase.pullScoped({ userId: res.locals.mgUserId, cursors: parsed.data.cursors, limit }) });
+  res.json({ success: true, data: await syncUsecase.pullScoped({ userId: res.locals.mgUserId, cursors: parsed.data.cursors, limit, skipDeleted: parsed.data.skipDeleted }) });
 };
