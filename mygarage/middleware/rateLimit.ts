@@ -10,8 +10,8 @@ const WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * nginx appends the real client address as the rightmost X-Forwarded-For entry;
- * everything to its left is client-controlled. We cannot set Express "trust proxy"
- * (it would change GaragePulse), so read the rightmost entry here.
+ * everything to its left is client-controlled. Read here rather than through req.ip,
+ * so these limits do not depend on the app's "trust proxy" setting.
  */
 const clientIp = (xff: string | undefined, ip: string | undefined): string => {
   const last = xff?.split(',').pop()?.trim();
