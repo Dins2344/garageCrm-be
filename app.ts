@@ -33,6 +33,12 @@ import { mgErrorHandler } from './mygarage/middleware/errorHandler';
 
 const app = express();
 
+// nginx forwards every request, so without this req.ip is the nginx container
+// and all visitors share one rate limit. Only a private address (nginx) is
+// believed: a hop count of 1 would let anyone who reached port 5000 directly
+// forge X-Forwarded-For and dodge the limits.
+app.set('trust proxy', ['loopback', 'uniquelocal']);
+
 // ── Swagger API Documentation (mounted before helmet to avoid CSP issues) ──
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
   customCss: '.swagger-ui .topbar { display: none }',

@@ -681,6 +681,14 @@
  *     responses:
  *       201:
  *         description: Invoice created
+ *       400:
+ *         description: The job card is cancelled
+ *       403:
+ *         description: Role not allowed, or the daily invoice limit is reached
+ *       404:
+ *         description: Job card not found in this garage
+ *       409:
+ *         description: The job card already has an invoice; the message names it
  */
 
 /**
@@ -710,6 +718,8 @@
  *     responses:
  *       200:
  *         description: Invoice deleted
+ *       404:
+ *         description: Invoice not found in this garage, or already cancelled
  */
 
 /**

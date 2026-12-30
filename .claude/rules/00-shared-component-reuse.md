@@ -55,13 +55,10 @@ implementation of the same palette.
 3. **A divider and a control edge are different tokens.** `bone-200` divides;
    `bone-400` draws the edge of anything a user operates and is the one that
    clears 3:1. Getting this wrong produces a border nobody can see.
-4. **Shapes.** Web is square — radius `0` everywhere, enforced from the theme.
-   Mobile keeps a small radius (`radius.lg` = 10) and real Android elevation,
-   because zero radius reads as deliberate on a web page and as unfinished
-   against Material's conventions. The palette and type scale are shared; the
-   corner radius deliberately is not.
-5. **Depth.** Web has no shadows at all — depth is a ground change plus a
-   one-pixel rule. Mobile keeps `elevation.*` for Android, tinted warm rather
-   than indigo, because a cool shadow on a warm ground reads as dirt.
+4. **Shapes.** Both clients are square — radius `0` everywhere, enforced from
+   the theme. The exception is a true circle: an avatar, a status dot, a step
+   marker.
+5. **Depth.** Neither client has shadows — depth is a ground change plus a
+   one-pixel rule. On mobile that also means no Android `elevation`.
 6. **Colour is rationed.** Orange marks the one action that completes a flow.
    A second orange element on the same screen means one of them is not that.
