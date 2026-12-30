@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import app from '../app';
+import { getDb } from '../config/db';
 import { createGarageWithOwner, nextPhone, authHeader } from './helpers/factories';
 
 describe('Job card lifecycle + invoice billing', () => {
@@ -260,5 +261,98 @@ describe('Job card lifecycle + invoice billing', () => {
       .send({ status: 'estimation_sent' });
 
     expect(send.status).toBe(400);
+  });
+
+  describe('one invoice per job card', () => {
+    /** A job card quoting 2 of the 20 oil filters in stock. */
+    const quotedJobCard = async (): Promise<string> => {
+      const jobCard = await request(app)
+        .post('/api/jobcards')
+        .set(authHeader(token))
+        .send({ serviceType: 'service', vehicle: vehicleId, customer: customerId, odometerAtIntake: 10000 });
+      const id = jobCard.body.data._id as string;
+      await request(app)
+        .put(`/api/jobcards/${id}/estimation`)
+        .set(authHeader(token))
+        .send({ parts: [{ inventoryItem: inventoryItemId, partName: 'Oil Filter', quantity: 2, unitPrice: 350 }], labor: [], discount: 0, taxRate: 18 });
+      return id;
+    };
+    const invoiceFor = (jobCardId: string) =>
+      request(app).post('/api/invoices').set(authHeader(token)).send({ jobCardId });
+    const stock = async () =>
+      (await request(app).get(`/api/inventory/${inventoryItemId}`).set(authHeader(token))).body.data.quantity;
+    const invoiceTotal = async () =>
+      (await request(app).get('/api/invoices').set(authHeader(token))).body.total;
+
+    it('refuses a second invoice, naming the first, and deducts stock once', async () => {
+      const jobCardId = await quotedJobCard();
+      const first = await invoiceFor(jobCardId);
+      expect(first.status).toBe(201);
+
+      const second = await invoiceFor(jobCardId);
+
+      expect(second.status).toBe(409);
+      expect(second.body.message).toContain(first.body.data.invoiceNumber);
+      expect(await invoiceTotal()).toBe(1);
+      expect(await stock()).toBe(18);
+    });
+
+    it('issues one invoice when two requests arrive together', async () => {
+      const jobCardId = await quotedJobCard();
+
+      const results = await Promise.all([invoiceFor(jobCardId), invoiceFor(jobCardId)]);
+
+      expect(results.map(r => r.status).sort()).toEqual([201, 409]);
+      expect(await invoiceTotal()).toBe(1);
+      expect(await stock()).toBe(18);
+    });
+
+    it('refuses to invoice a cancelled job card', async () => {
+      const jobCardId = await quotedJobCard();
+      await request(app).put(`/api/jobcards/${jobCardId}`).set(authHeader(token)).send({ status: 'cancelled' });
+
+      const res = await invoiceFor(jobCardId);
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/cancelled/i);
+      expect(await stock()).toBe(20);
+    });
+
+    it('allows a new invoice once the first is cancelled', async () => {
+      const jobCardId = await quotedJobCard();
+      const first = await invoiceFor(jobCardId);
+      await request(app).delete(`/api/invoices/${first.body.data._id}`).set(authHeader(token));
+
+      expect((await invoiceFor(jobCardId)).status).toBe(201);
+      expect(await stock()).toBe(18);
+    });
+
+    it('cancels an invoice once when two cancellations overlap', async () => {
+      const jobCardId = await quotedJobCard();
+      const invoice = await invoiceFor(jobCardId);
+      const cancel = () => request(app).delete(`/api/invoices/${invoice.body.data._id}`).set(authHeader(token));
+
+      // PGlite runs one thing at a time, so left alone the second request only
+      // looks at the invoice after the first has finished. Hold both at the
+      // start of their transaction, which is where they overlap on Neon.
+      const database = getDb();
+      const begin = database.transaction.bind(database);
+      let waiting = 0;
+      let release = () => {};
+      const bothArrived = new Promise<void>(resolve => { release = resolve; });
+      const spy = vi.spyOn(database, 'transaction').mockImplementation(async (...args: Parameters<typeof begin>) => {
+        waiting += 1;
+        if (waiting === 2) release();
+        await bothArrived;
+        return begin(...args);
+      });
+      const results = await Promise.all([cancel(), cancel()]).finally(() => spy.mockRestore());
+
+      expect(results.map(r => r.status).sort()).toEqual([200, 404]);
+      const jobCard = await request(app).get(`/api/jobcards/${jobCardId}`).set(authHeader(token));
+      const reopened = jobCard.body.data.statusHistory.filter((h: { notes: string }) => h.notes.includes('Job reopened'));
+      expect(reopened).toHaveLength(1);
+      expect(await stock()).toBe(20);
+    });
   });
 });

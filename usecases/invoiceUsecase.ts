@@ -90,7 +90,6 @@ interface GenerateInput {
 }
 
 export const generateInvoiceFromJobCard = async ({ jobCardId, garageId, userId }: GenerateInput): Promise<ApiObject> => {
-  const jobCard = await requireJobCard(jobCardId, garageId);
   const { start, end } = todayRange();
 
   const [{ todayCount }] = await db.select({ todayCount: count() }).from(invoices).where(and(
@@ -107,8 +106,23 @@ export const generateInvoiceFromJobCard = async ({ jobCardId, garageId, userId }
 
   // The invoice, the job card's link back to it, and the stock deduction all
   // land together or not at all.
-  const invoice = await db.transaction(async tx => {
+  const { invoice, jobCard } = await db.transaction(async tx => {
+    // Locks the garage row, so everything read below already includes any
+    // invoice a simultaneous request (a double tap) has just issued. Reading
+    // the job card before this line lets both requests through.
     const invoiceNumber = await nextInvoiceNumber(tx, garageId);
+    const jobCard = await requireJobCard(jobCardId, garageId, tx);
+    if (jobCard.status === 'cancelled') {
+      throw new HttpError('Cannot generate an invoice for a cancelled job card.', 400);
+    }
+    const existing = await tx.query.invoices.findFirst({
+      columns: { invoiceNumber: true },
+      where: and(eq(invoices.jobCardId, jobCardId), eq(invoices.garageId, garageId))
+    });
+    if (existing) {
+      throw new HttpError(`This job card already has an invoice (${existing.invoiceNumber}).`, 409);
+    }
+
     const [created] = await tx.insert(invoices).values({
       invoiceNumber,
       jobCardId: jobCard._id,
@@ -140,7 +154,7 @@ export const generateInvoiceFromJobCard = async ({ jobCardId, garageId, userId }
         .where(and(eq(inventory._id, part.inventoryItem), eq(inventory.garageId, garageId)));
     }
 
-    return created;
+    return { invoice: created, jobCard };
   });
 
   // side effect 3: creating reminder for the delivered vehicle.
@@ -221,16 +235,18 @@ interface RemoveInput {
 }
 
 export const removeInvoice = async ({ invoiceId, garageId, userId, note }: RemoveInput): Promise<true> => {
-  const invoice = await db.query.invoices.findFirst({
-    where: and(eq(invoices._id, invoiceId), eq(invoices.garageId, garageId))
-  });
-
-  if (!invoice) {
-    throw new HttpError('Invoice not found', 404);
-  }
-
   await db.transaction(async tx => {
-    // 1. Restore inventory stock
+    // Deleting first decides who cancels: when two requests overlap, only one
+    // gets the row back, so the steps below can never run twice.
+    const [invoice] = await tx.delete(invoices)
+      .where(and(eq(invoices._id, invoiceId), eq(invoices.garageId, garageId)))
+      .returning();
+    if (!invoice) {
+      throw new HttpError('Invoice not found', 404);
+    }
+
+    // 1. Restore inventory stock. Does nothing today: both clients type parts
+    // in by hand, so no part carries an inventoryItem.
     log.info('Restoring inventory stock for cancelled invoice', { invoiceId });
     for (const part of invoice.parts) {
       if (!part.inventoryItem) continue;
@@ -254,8 +270,6 @@ export const removeInvoice = async ({ invoiceId, garageId, userId, note }: Remov
       }).where(and(eq(jobCards._id, jobCard._id), eq(jobCards.garageId, garageId)));
       log.info('Job card reopened after invoice cancellation', { jobCardId: jobCard._id });
     }
-
-    await tx.delete(invoices).where(and(eq(invoices._id, invoiceId), eq(invoices.garageId, garageId)));
   });
 
   log.info('Invoice deleted and job card reopened', { invoiceId, garageId });
