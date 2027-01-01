@@ -44,6 +44,7 @@ const storeGroups = async (userId: string, groups: Map<string, Change[]>, rechec
           .onConflictDoUpdate({
             target: [syncRecords.scope, syncRecords.tbl, syncRecords.id],
             set: {
+              writerId: userId,
               updatedAt: change.updatedAt,
               deletedAt: change.deletedAt,
               payload: change.payload,

@@ -62,6 +62,17 @@ describe('MyGarage scoped sync', () => {
     expect((await stored()).filter((r) => r.scope === `g:${G}`)).toEqual([]);
   });
 
+  it('a change saves who made it; a stale one does not', async () => {
+    const { a, b } = await setup();
+    const writer = async () => (await stored()).find((r) => r.id === 'v1')?.writerId;
+    await push(a.accessToken, [ch(G, 'v1', 10)]);
+    expect(await writer()).toBe(a.user.id);
+    await push(b.accessToken, [ch(G, 'v1', 20)]);
+    expect(await writer()).toBe(b.user.id);
+    await push(a.accessToken, [ch(G, 'v1', 15)]);
+    expect(await writer()).toBe(b.user.id);
+  });
+
   it('owner and editor push to G; every member pulls them with scope G', async () => {
     const { a, b, c } = await setup();
     expect((await push(a.accessToken, [ch(G, 'v1')])).body.data).toEqual({ accepted: 1, skipped: 0, rejected: [] });
