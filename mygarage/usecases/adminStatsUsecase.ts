@@ -3,6 +3,7 @@ import { mgDb, isMyGarageReady } from '../config/db';
 import { getMyGarageEnv } from '../config/env';
 import { parseVersionRule } from '../controllers/appController';
 import { REFRESH_DAYS } from './authUsecase';
+import { ACTIVITY_TABLES, RecordRow, SignUpRow, recentActivity } from '../services/activity';
 
 const rows = async <T>(q: SQL): Promise<T[]> => ((await mgDb.execute(q)) as unknown as { rows: T[] }).rows;
 const one = async <T>(q: SQL): Promise<T> => (await rows<T>(q))[0];
@@ -15,15 +16,19 @@ const GRANT_NOW = sql.raw('(g.starts_at <= now() and g.ends_at > now())');
 // app last refreshed its session (at most hourly while in use). Guests never reach the server and are not counted.
 const LAST_SEEN = sql`max(expires_at) - make_interval(days => ${REFRESH_DAYS}::int)`;
 
+const ACTIVITY_LINES = 10;
+// shortcut: only the newest changes are grouped, so right after one huge backup the list can be short; raise it if that shows.
+const ACTIVITY_RECORDS = 1000;
+
 /**
- * Platform-wide MyGarage figures for the admin console. Counts only: records and files are encrypted on the phone,
+ * Platform-wide MyGarage figures for the admin console. Counts and who changed which kind of record: records and files are encrypted on the phone,
  * so the server knows how many there are and their table, never what they say.
  */
 export const getMyGarageStats = async () => {
   if (!isMyGarageReady()) return { connected: false as const };
   const env = getMyGarageEnv();
 
-  const [accounts, activity, deleted, daily, plans, plus, referrals, grants, syncTables, backup, files, members, invites, sharedGarages, recentUsers] = await Promise.all([
+  const [accounts, activity, deleted, daily, plans, plus, referrals, grants, syncTables, backup, files, members, invites, sharedGarages, recentUsers, steps, changes, signUps] = await Promise.all([
     one<{ total: number; new1: number; new7: number; new30: number }>(sql`
       select count(*)::int total,
         count(*) filter (where created_at >= now() - interval '1 day')::int new1,
@@ -83,7 +88,29 @@ export const getMyGarageStats = async () => {
         exists(select 1 from plus_grants g where g.user_id = u.id and ${GRANT_NOW}) granted,
         exists(select 1 from sync_records x where x.scope = 'u:' || u.id) backup,
         (select coalesce(sum(size), 0)::float8 from cloud_files f where f.owner_id = u.id and f.status = 'uploaded') bytes
-      from users u order by u.created_at desc limit 25`)
+      from users u order by u.created_at desc limit 25`),
+    // A record counts for whoever last saved it and, in a shared garage, for its owner. Deleted ones count: the step was reached.
+    one<{ signedUp: number; backup: number; vehicle: number; document: number; logged: number; saved30: number }>(sql`
+      with has as (
+        select writer_id uid, tbl from sync_records where writer_id is not null
+        union select g.owner_id, r.tbl from sync_records r join shared_garages g on r.scope = 'g:' || g.id)
+      select (select count(*)::int from users) "signedUp",
+        (select count(*)::int from (select uid from has union select user_id from garage_members) b) backup,
+        count(distinct uid) filter (where tbl = 'vehicles')::int vehicle,
+        count(distinct uid) filter (where tbl = 'documents')::int document,
+        count(distinct uid) filter (where tbl in ('fuel_logs', 'service_records', 'expenses'))::int logged,
+        (select count(distinct writer_id)::int from sync_records
+          where updated_at >= extract(epoch from now() - interval '30 days') * 1000) saved30
+      from has`),
+    // updated_at is the phone's clock: one set to the future would otherwise stay on top for good.
+    rows<RecordRow>(sql`
+      select u.id "userId", u.email, u.name, r.scope, r.tbl, r.id, r.updated_at::float8 "updatedAt", r.deleted_at is not null deleted
+      from sync_records r join users u on u.id = r.writer_id
+      where r.tbl in ${ACTIVITY_TABLES} and r.updated_at <= extract(epoch from now()) * 1000
+      order by r.updated_at desc limit ${ACTIVITY_RECORDS}`),
+    rows<SignUpRow>(sql`
+      select id "userId", email, name, (extract(epoch from created_at) * 1000)::float8 "at"
+      from users order by created_at desc limit ${ACTIVITY_LINES}`)
   ]);
 
   return {
@@ -99,6 +126,8 @@ export const getMyGarageStats = async () => {
       members: Object.fromEntries(members.map((m) => [m.role, m.count])),
       invites: Object.fromEntries(invites.map((i) => [i.status, i.count]))
     },
-    recentUsers
+    recentUsers,
+    steps,
+    activity: recentActivity(changes, signUps, ACTIVITY_LINES)
   };
 };

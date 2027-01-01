@@ -2007,8 +2007,12 @@
  *       Counts from the MyGarage database: accounts and activity, sign-ups and
  *       deletions per day (last 30 days, India time), Plus subscriptions and
  *       invite grants, invites, backup records per table, cloud files and
- *       shared garages, and the 25 newest accounts. Records are encrypted on the
- *       phone, so only counts are available. Returns connected false when
+ *       shared garages, and the 25 newest accounts. steps counts the people who
+ *       signed up, have backup, a vehicle, a document, a fuel, service or expense
+ *       entry, and who saved something in 30 days. activity lists the last 10
+ *       things people did (email, name, action added, edited, deleted or joined,
+ *       tbl or null, count, and at in milliseconds). Records are encrypted on the
+ *       phone, so what they say is never available. Returns connected false when
  *       MyGarage is off on this server.
  *     security:
  *       - AdminAuth: []
